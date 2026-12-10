@@ -255,6 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var permissionTimer: Timer?
     var lidTimer: Timer?
     var lidNote: String?      // why Lid Closed Mode last turned itself off
+    var waitingForMonitor = false  // after a restart the monitor can show up a moment late
 
     var autoMove: Bool {
         get { UserDefaults.standard.object(forKey: "autoMove") as? Bool ?? true }
@@ -282,7 +283,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         if lidMode {
-            if externalScreen != nil && setSleepDisabled(true) { startLidWatch() } else { lidOff(nil) }
+            if externalScreen != nil { resumeLidMode() } else {
+                // Don't stay awake while waiting, and don't sleep either: just wait.
+                _ = setSleepDisabled(false)
+                waitingForMonitor = true
+            }
         }
 
         if !AXIsProcessTrusted() { showWelcome() }
@@ -305,6 +310,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         guard externalScreen != nil else {
             info("Connect your monitor first", "Lid Closed Mode only works while an external monitor is connected.")
+            return
+        }
+        if batteryTooLow, let b = battery() {
+            info("Battery too low", "Your battery is at \(b.percent)%. Lid Closed Mode turns off at \(lowBatteryLimit)% so your Mac doesn't run flat. Plug in first.")
             return
         }
         if !UserDefaults.standard.bool(forKey: "lidIntroSeen") {
@@ -338,8 +347,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startLidWatch()
     }
 
+    var batteryTooLow: Bool { battery().map { $0.onBattery && $0.percent <= lowBatteryLimit } ?? false }
+
+    /// Turns back on after a restart, quietly.
+    func resumeLidMode() {
+        waitingForMonitor = false
+        if batteryTooLow { lidOff("battery was low"); return }
+        if setSleepDisabled(true) { startLidWatch() } else { lidOff(nil) }
+    }
+
     /// Turns the mode off; `reason` is shown in the menu when it turned itself off.
     func lidOff(_ reason: String?) {
+        waitingForMonitor = false
         _ = setSleepDisabled(false)
         lidMode = false
         lidNote = reason
@@ -360,10 +379,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func screensChanged() {
-        guard lidMode, externalScreen == nil else { return }
+        if waitingForMonitor, externalScreen != nil { resumeLidMode() }
+        guard lidMode, !waitingForMonitor, externalScreen == nil else { return }
         // Screens can blink off for a moment while waking up, so wait before deciding.
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
-            if self.lidMode && externalScreen == nil { self.lidOff("the monitor was unplugged") }
+            if self.lidMode && !self.waitingForMonitor && externalScreen == nil { self.lidOff("the monitor was unplugged") }
         }
     }
 
@@ -487,7 +507,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         section("Lid closed")
         let lidSub: String
-        if lidMode {
+        if waitingForMonitor {
+            lidSub = "On — waiting for your monitor"
+        } else if lidMode {
             let pct = battery().map { $0.onBattery ? " · battery \($0.percent)%" : " · charging" } ?? ""
             lidSub = "On — you can close the lid\(pct)"
         } else if let note = lidNote {
