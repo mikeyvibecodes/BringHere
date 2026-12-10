@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to BringHere are listed here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-12-10
+
+### Added
+- **Auto-move**: when an app opens or is clicked in the Dock, its windows move from the MacBook screen to the external monitor.
+- **Backup button**: `⌃⌥⌘M` (or **Bring Current App to Me** in the menu) moves the current app to the screen the mouse is on.
+- **On your MacBook screen** list in the menu, with one-click **Move** and **Move All**.
+- Friendly first-run setup that walks you through the Accessibility permission and confirms when it's done.
+- **Start When Mac Starts**, on by default.
+- New app icon and menu-bar icon, drawn in code.
+- Universal build (Apple silicon + Intel).
+
+[1.0.0]: https://github.com/mikeyvibecodes/BringHere/releases/tag/v1.0.0
