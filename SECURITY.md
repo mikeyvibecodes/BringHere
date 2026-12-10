@@ -18,7 +18,20 @@ It does **not**:
 
 The only key combination it listens for is its own shortcut, `⌃⌥⌘M`, registered with macOS's standard hot-key API. That API doesn't let it see any other keys you press.
 
-Its settings (two on/off switches) are stored locally under `com.mikeyvibecodes.bringhere`.
+### Lid Closed Mode (optional)
+
+Only if you turn on **Keep Working With Lid Closed**, BringHere asks for your admin password **once**, through the standard macOS prompt. It uses it to install `/etc/sudoers.d/bringhere`, a rule that lets your user run exactly two commands without a password:
+
+```
+/usr/bin/pmset -a disablesleep 1
+/usr/bin/pmset -a disablesleep 0
+```
+
+Nothing else is allowed. The rule is checked with `visudo` before it's installed, and BringHere never sees or stores your password. To remove it: `sudo rm /etc/sudoers.d/bringhere`.
+
+### Settings
+
+Its settings (a few on/off switches) are stored locally under `com.mikeyvibecodes.bringhere`.
 
 All of this can be checked in one file: [`Sources/main.swift`](Sources/main.swift).
 

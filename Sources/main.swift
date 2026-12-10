@@ -11,6 +11,7 @@
 import Cocoa
 import Carbon
 import ServiceManagement
+import IOKit.ps
 
 let repoURL = URL(string: "https://github.com/mikeyvibecodes/BringHere#readme")!
 let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
@@ -139,6 +140,80 @@ func appsOnBuiltin() -> [NSRunningApplication] {
         .filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }
 }
 
+// MARK: - Lid Closed Mode helpers
+//
+// macOS only stays awake with the lid closed when it's plugged in. On battery,
+// the only way is the system setting `pmset -a disablesleep 1`. Changing it
+// needs admin rights, so a one-time setup adds a sudoers rule that allows
+// exactly these two commands, and nothing else, without a password.
+
+let sudoersPath = "/etc/sudoers.d/bringhere"
+let lowBatteryLimit = 10
+
+@discardableResult
+func run(_ path: String, _ args: [String]) -> (status: Int32, output: String) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: path)
+    p.arguments = args
+    let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+    do { try p.run() } catch { return (-1, "") }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return (p.terminationStatus, String(decoding: data, as: UTF8.self))
+}
+
+/// Turns system sleep off/on. Fails (returns false) until the one-time setup is done.
+func setSleepDisabled(_ on: Bool) -> Bool {
+    run("/usr/bin/sudo", ["-n", "/usr/bin/pmset", "-a", "disablesleep", on ? "1" : "0"]).status == 0
+}
+
+/// One-time setup: shows the standard macOS password prompt and installs the sudoers rule.
+func installLidHelper() -> Bool {
+    let user = NSUserName()
+    guard user.range(of: #"^[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil else { return false }
+    let rule = "\(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1"
+    let sh = """
+    t=$(/usr/bin/mktemp) && printf '%s\\n' '# Added by BringHere (Lid Closed Mode). Remove this file to undo.' '\(rule)' > "$t" \
+    && /usr/sbin/visudo -cf "$t" >/dev/null && /usr/bin/install -m 0440 -o root -g wheel "$t" \(sudoersPath); r=$?; rm -f "$t"; exit $r
+    """
+    let esc = sh.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    let src = "do shell script \"\(esc)\" with administrator privileges with prompt \"BringHere needs your password once to set up Lid Closed Mode.\""
+    var err: NSDictionary?
+    NSAppleScript(source: src)?.executeAndReturnError(&err)
+    return err == nil
+}
+
+/// True when the MacBook lid is closed.
+func lidIsClosed() -> Bool {
+    let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+    guard root != 0 else { return false }
+    defer { IOObjectRelease(root) }
+    let v = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+    return (v as? Bool) ?? false
+}
+
+/// macOS only decides to sleep at the moment the lid closes. So when Lid Closed
+/// Mode turns off while the lid is already shut, do what macOS would have done:
+/// sleep, unless the Mac is charging with a monitor attached (normal clamshell use).
+func sleepIfLidClosed() {
+    guard lidIsClosed() else { return }
+    let charging = battery().map { !$0.onBattery } ?? true
+    if charging && externalScreen != nil { return }
+    run("/usr/bin/pmset", ["sleepnow"])
+}
+
+/// Battery level (0–100) and whether the Mac is running on battery. nil on desktops.
+func battery() -> (percent: Int, onBattery: Bool)? {
+    let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()
+    let list = IOPSCopyPowerSourcesList(info).takeRetainedValue() as NSArray
+    for ps in list {
+        guard let d = IOPSGetPowerSourceDescription(info, ps as CFTypeRef)?.takeUnretainedValue() as NSDictionary?,
+              let cur = d[kIOPSCurrentCapacityKey] as? Int, let cap = d[kIOPSMaxCapacityKey] as? Int, cap > 0 else { continue }
+        return (cur * 100 / cap, (d[kIOPSPowerSourceStateKey] as? String) == kIOPSBatteryPowerValue)
+    }
+    return nil
+}
+
 // MARK: - Menu-bar icon (drawn in code so it's crisp and adapts to light/dark)
 
 func menuBarIcon() -> NSImage {
@@ -178,6 +253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let menu = NSMenu()
     var hotKey: EventHotKeyRef?
     var permissionTimer: Timer?
+    var lidTimer: Timer?
+    var lidNote: String?      // why Lid Closed Mode last turned itself off
 
     var autoMove: Bool {
         get { UserDefaults.standard.object(forKey: "autoMove") as? Bool ?? true }
@@ -201,7 +278,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             UserDefaults.standard.set(true, forKey: "loginSetupDone")
         }
 
+        // Lid Closed Mode: pick up where we left off, and watch for the monitor being unplugged.
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        if lidMode {
+            if externalScreen != nil && setSleepDisabled(true) { startLidWatch() } else { lidOff(nil) }
+        }
+
         if !AXIsProcessTrusted() { showWelcome() }
+    }
+
+    func applicationWillTerminate(_ n: Notification) {
+        // Never leave the Mac unable to sleep after BringHere quits.
+        if lidMode { _ = setSleepDisabled(false); sleepIfLidClosed() }
+    }
+
+    // MARK: Lid Closed Mode
+
+    var lidMode: Bool {
+        get { UserDefaults.standard.bool(forKey: "lidMode") }
+        set { UserDefaults.standard.set(newValue, forKey: "lidMode") }
+    }
+
+    @objc func toggleLidMode() {
+        if lidMode { lidOff(nil); return }
+
+        guard externalScreen != nil else {
+            info("Connect your monitor first", "Lid Closed Mode only works while an external monitor is connected.")
+            return
+        }
+        if !UserDefaults.standard.bool(forKey: "lidIntroSeen") {
+            NSApp.activate(ignoringOtherApps: true)
+            let a = NSAlert()
+            a.icon = NSImage(systemSymbolName: "laptopcomputer", accessibilityDescription: nil)
+            a.messageText = "Keep working with the lid closed"
+            a.informativeText = """
+            Close your MacBook and keep using your monitor, even on battery.
+
+            Good to know:
+            • You'll need an external keyboard and mouse.
+            • Your Mac won't go to sleep while this is on.
+            • It turns off by itself when the battery hits \(lowBatteryLimit)% or the monitor is unplugged, so your Mac never gets stuck awake in a bag.
+
+            The first time, macOS asks for your password.
+            """
+            a.addButton(withTitle: "Turn On")
+            a.addButton(withTitle: "Cancel")
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+            UserDefaults.standard.set(true, forKey: "lidIntroSeen")
+        }
+        if !setSleepDisabled(true) {
+            guard installLidHelper(), setSleepDisabled(true) else {
+                info("Couldn't turn it on", "Lid Closed Mode needs your Mac password once. Please try again.")
+                return
+            }
+        }
+        lidMode = true
+        lidNote = nil
+        startLidWatch()
+    }
+
+    /// Turns the mode off; `reason` is shown in the menu when it turned itself off.
+    func lidOff(_ reason: String?) {
+        _ = setSleepDisabled(false)
+        lidMode = false
+        lidNote = reason
+        lidTimer?.invalidate(); lidTimer = nil
+        sleepIfLidClosed()
+    }
+
+    /// While on, check the battery once a minute. Cheap, and only runs while the mode is on.
+    func startLidWatch() {
+        lidTimer?.invalidate()
+        lidTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.checkBattery() }
+        checkBattery()
+    }
+
+    func checkBattery() {
+        guard lidMode, let b = battery(), b.onBattery, b.percent <= lowBatteryLimit else { return }
+        lidOff("battery was low (\(b.percent)%)")
+    }
+
+    @objc func screensChanged() {
+        guard lidMode, externalScreen == nil else { return }
+        // Screens can blink off for a moment while waking up, so wait before deciding.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+            if self.lidMode && externalScreen == nil { self.lidOff("the monitor was unplugged") }
+        }
+    }
+
+    func info(_ title: String, _ text: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert(); a.messageText = title; a.informativeText = text; a.runModal()
     }
 
     // MARK: permission
@@ -315,6 +483,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                      #selector(bringCurrentApp), symbol: "arrow.up.forward.app")
         b.keyEquivalent = "m"; b.keyEquivalentModifierMask = [.control, .option, .command]
 
+        // Lid Closed Mode
+        menu.addItem(.separator())
+        section("Lid closed")
+        let lidSub: String
+        if lidMode {
+            let pct = battery().map { $0.onBattery ? " · battery \($0.percent)%" : " · charging" } ?? ""
+            lidSub = "On — you can close the lid\(pct)"
+        } else if let note = lidNote {
+            lidSub = "Turned off because \(note)"
+        } else {
+            lidSub = "Close the lid, keep using your monitor"
+        }
+        item("Keep Working With Lid Closed", lidSub, #selector(toggleLidMode),
+             symbol: "laptopcomputer").state = lidMode ? .on : .off
+
         // Settings
         menu.addItem(.separator())
         section("Settings")
@@ -392,5 +575,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+
+// If BringHere is stopped with a kill signal (e.g. `pkill`), quit properly so
+// Lid Closed Mode is switched off instead of being left on.
+signal(SIGTERM, SIG_IGN)
+let sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+sigterm.setEventHandler { NSApp.terminate(nil) }
+sigterm.resume()
+
 app.delegate = AppDelegate.shared
 app.run()

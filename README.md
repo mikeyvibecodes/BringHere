@@ -32,6 +32,7 @@ BringHere sits in your menu bar and does this for you:
 - **Apps open on your big screen.** When an app opens, or you click it in the Dock, BringHere moves its windows from the MacBook screen to your monitor. You don't have to do anything.
 - **There's a backup button.** If a window still gets stuck on the MacBook screen, press **⌃ ⌥ ⌘ M** and it comes to you.
 - **You can see what's hiding.** The menu lists any apps that are on the MacBook screen right now. Click one to bring it over.
+- **You can close the lid, even on battery.** Normally macOS only lets you use a monitor with the lid closed while the Mac is charging. [Lid Closed Mode](#-lid-closed-mode) removes that limit.
 
 It's small (about 1 MB), uses no CPU while idle, and does nothing until an app opens or you switch apps.
 
@@ -90,6 +91,7 @@ Click the menu-bar icon to see everything:
 | **On your MacBook screen** | Lists apps that are on the MacBook screen right now. **Click one to bring it to your big screen.** Only appears when something is there. |
 | **Move All** | Brings every app in that list over at once. |
 | **Bring Current App to Me** `⌃⌥⌘M` | The [backup button](#-the-backup-button), explained below. |
+| **Keep Working With Lid Closed** | [Lid Closed Mode](#-lid-closed-mode): close the MacBook and keep using your monitor, even on battery. |
 | **Move Apps Automatically** ✓ | The main feature. While it's ticked, apps skip the MacBook screen. Click to turn it off. |
 | **Start When Mac Starts** ✓ | Opens BringHere when you log in, so you never have to think about it. |
 | **Help** | Opens this page. |
@@ -112,6 +114,47 @@ Automatic moving catches almost everything. The backup button is for the rare wi
 3. Its windows jump to the screen **your mouse is on**.
 
 **Tip:** with more than one monitor, put your mouse on the screen you want, then press the shortcut.
+
+---
+
+## 💻 Lid Closed Mode
+
+> Menu: **Keep Working With Lid Closed**
+
+**The problem:** macOS lets you close the lid and keep using your monitor only **while the Mac is charging**. On battery, closing the lid puts the Mac to sleep.
+
+**The fix:** turn on **Keep Working With Lid Closed**, then close the lid. Your monitor stays on and your Mac keeps running, even on battery. As a bonus, the MacBook screen disappears completely, so no app can open there.
+
+**First time:** BringHere explains what happens, then macOS asks for your **password once**. After that it's a single click to turn on or off.
+
+**You'll need:** an external keyboard and mouse (or trackpad), because the built-in ones are under the lid.
+
+### It turns itself off to keep your Mac safe
+
+While it's on, your Mac can't go to sleep. So BringHere switches it off automatically when:
+
+| When | Why |
+|---|---|
+| 🔋 Battery reaches **10%** | So your Mac doesn't run flat |
+| 🔌 The monitor is **unplugged** | So your Mac never stays awake and gets hot in a bag |
+| ❌ You **quit** BringHere | So nothing is left switched on behind your back |
+
+If the lid is **closed** when it turns off, your Mac goes to sleep, just as macOS normally would.
+
+The menu tells you if it turned itself off, e.g. *"Turned off because battery was low (10%)"*.
+
+<details>
+<summary>How it works (technical)</summary>
+
+macOS has a built-in power setting, `pmset disablesleep`, that stops the Mac from sleeping, including when the lid closes. Changing it needs admin rights. On first use, BringHere shows the standard macOS password prompt and adds a small rule file, `/etc/sudoers.d/bringhere`, that lets your user run **exactly these two commands** without a password:
+
+```
+/usr/bin/pmset -a disablesleep 1
+/usr/bin/pmset -a disablesleep 0
+```
+
+Nothing else is allowed. The file is checked with `visudo` before it's installed.
+</details>
 
 ---
 
@@ -160,6 +203,23 @@ macOS doesn't let one app add items to another app's Dock menu. BringHere does t
 </details>
 
 <details>
+<summary><b>My Mac went to sleep when I closed the lid</b></summary>
+
+- Check that **Keep Working With Lid Closed** is ticked in the menu. If it says *"Turned off because…"*, it switched itself off for safety. Click it to turn it back on.
+- Make sure the monitor was connected **before** you closed the lid.
+</details>
+
+<details>
+<summary><b>My Mac won't go to sleep anymore</b></summary>
+
+Lid Closed Mode is probably still on. Untick **Keep Working With Lid Closed**. If BringHere isn't running, run this in Terminal:
+
+```sh
+sudo pmset -a disablesleep 0
+```
+</details>
+
+<details>
 <summary><b>I want a window on my MacBook screen on purpose</b></summary>
 
 Turn off **Move Apps Automatically** in the menu. Otherwise BringHere moves it back the next time you switch to that app.
@@ -167,12 +227,13 @@ Turn off **Move Apps Automatically** in the menu. Otherwise BringHere moves it b
 
 ## Uninstall
 
-1. In the menu, untick **Start When Mac Starts**, then click **Quit BringHere**.
+1. In the menu, untick **Keep Working With Lid Closed** and **Start When Mac Starts**, then click **Quit BringHere**.
 2. Drag **BringHere** from Applications to the Trash.
 3. Optional cleanup in Terminal:
    ```sh
    tccutil reset Accessibility com.mikeyvibecodes.bringhere
    defaults delete com.mikeyvibecodes.bringhere
+   sudo rm -f /etc/sudoers.d/bringhere      # only if you used Lid Closed Mode
    ```
 
 ## Privacy
@@ -209,6 +270,7 @@ cd BringHere
 | Moves windows | Accessibility API (`AXUIElement` position and size), keeping the window's relative spot. Shrinks it if it doesn't fit; a window that filled the old screen fills the new one. |
 | Shortcut | Carbon `RegisterEventHotKey`, which needs no extra permission |
 | Start at login | `SMAppService.mainApp` |
+| Lid Closed Mode | `pmset -a disablesleep` through a two-command sudoers rule; battery from `IOPowerSources`, checked once a minute only while on |
 | Icons | Drawn in code: [`scripts/make-icon.swift`](scripts/make-icon.swift) for the app icon, `menuBarIcon()` in [`Sources/main.swift`](Sources/main.swift) for the menu bar |
 
 ### Project layout

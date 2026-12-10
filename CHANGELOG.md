@@ -3,6 +3,11 @@
 All notable changes to BringHere are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-10
+
+### Added
+- **Lid Closed Mode**: close the MacBook and keep using your monitor, even on battery. It turns itself off at 10% battery, when the monitor is unplugged, or when BringHere quits. If the lid is closed at that moment, the Mac goes to sleep, just as macOS would normally do.
+
 ## [1.0.0] - 2026-12-10
 
 ### Added
@@ -15,4 +20,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Universal build (Apple silicon + Intel).
 - Download as a drag-to-install `.dmg` or a `.zip`.
 
+[1.1.0]: https://github.com/mikeyvibecodes/BringHere/releases/tag/v1.1.0
 [1.0.0]: https://github.com/mikeyvibecodes/BringHere/releases/tag/v1.0.0
