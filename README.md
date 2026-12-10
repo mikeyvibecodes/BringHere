@@ -285,6 +285,10 @@ BringHere/
 └── docs/logo-1024.png
 ```
 
+## Related
+
+- **[Lidless](https://github.com/mikeyvibecodes/Lidless)**: just the Lid Closed Mode, as its own tiny app, with extra options such as choosing the battery level. Use **one** of the two for the lid, not both.
+
 ## Roadmap
 
 - [ ] Choose your own shortcut
