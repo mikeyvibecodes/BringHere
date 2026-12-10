@@ -41,9 +41,12 @@ It's small (about 1 MB), uses no CPU while idle, and does nothing until an app o
 
 ### 1. Download
 
-1. Go to the [**latest release**](https://github.com/mikeyvibecodes/BringHere/releases/latest) and download **`BringHere.zip`**.
-2. Double-click the zip to unzip it.
-3. Drag **BringHere.app** into your **Applications** folder.
+1. Go to the [**latest release**](https://github.com/mikeyvibecodes/BringHere/releases/latest) and download **`BringHere.dmg`**.
+2. Double-click it. A window opens.
+3. Drag **BringHere** onto the **Applications** folder in that window.
+4. Eject the disk image. You can delete the `.dmg` now.
+
+> Prefer a zip? `BringHere.zip` is on the same page. Unzip it and drag **BringHere.app** into Applications.
 
 ### 2. Open it the first time
 
@@ -192,7 +195,8 @@ cd BringHere
 |---|---|
 | `./scripts/build.sh` | Builds `build/BringHere.app` |
 | `./scripts/build.sh --install` | Builds, installs to `/Applications`, opens it |
-| `./scripts/build.sh --zip` | Builds `build/BringHere.zip` for a release |
+| `./scripts/build.sh --zip` | Builds `build/BringHere.zip` |
+| `./scripts/build.sh --release` | Builds `build/BringHere.dmg` and `build/BringHere.zip` for a release |
 
 > After each rebuild macOS treats the app as new, so you'll be asked for permission again. `--install` clears the old entry for you.
 

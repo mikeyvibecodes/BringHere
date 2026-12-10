@@ -45,6 +45,6 @@ Open an issue describing the problem first and the solution second. Small, focus
 2. Add an entry to [`CHANGELOG.md`](CHANGELOG.md).
 3. Build and publish:
    ```sh
-   ./scripts/build.sh --zip
-   gh release create vX.Y.Z build/BringHere.zip --title "BringHere vX.Y.Z" --notes-file <notes>
+   ./scripts/build.sh --release
+   gh release create vX.Y.Z build/BringHere.dmg build/BringHere.zip --title "BringHere vX.Y.Z" --notes-file <notes>
    ```

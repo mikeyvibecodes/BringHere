@@ -13,5 +13,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Start When Mac Starts**, on by default.
 - New app icon and menu-bar icon, drawn in code.
 - Universal build (Apple silicon + Intel).
+- Download as a drag-to-install `.dmg` or a `.zip`.
 
 [1.0.0]: https://github.com/mikeyvibecodes/BringHere/releases/tag/v1.0.0

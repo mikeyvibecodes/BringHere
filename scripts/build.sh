@@ -3,7 +3,8 @@
 #
 #   ./scripts/build.sh            build into ./build/BringHere.app
 #   ./scripts/build.sh --install  build, copy to /Applications and open it
-#   ./scripts/build.sh --zip      build and create ./build/BringHere.zip (for releases)
+#   ./scripts/build.sh --zip      build and create ./build/BringHere.zip
+#   ./scripts/build.sh --release  build and create both BringHere.dmg and BringHere.zip
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -53,8 +54,19 @@ case "${1:-}" in
     echo "✓ Installed to /Applications/BringHere.app"
     open /Applications/BringHere.app
     ;;
-  --zip)
+  --zip|--release)
     ditto -c -k --keepParent "$APP" "$BUILD/BringHere.zip"
     echo "✓ Created $BUILD/BringHere.zip"
+    if [[ "$1" == "--release" ]]; then
+      # Disk image: BringHere.app next to an Applications shortcut, so users just drag one onto the other.
+      STAGE="$BUILD/dmg"
+      mkdir -p "$STAGE"
+      cp -R "$APP" "$STAGE/"
+      ln -s /Applications "$STAGE/Applications"
+      hdiutil create -volname "BringHere" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov \
+        "$BUILD/BringHere.dmg" >/dev/null
+      rm -rf "$STAGE"
+      echo "✓ Created $BUILD/BringHere.dmg"
+    fi
     ;;
 esac
