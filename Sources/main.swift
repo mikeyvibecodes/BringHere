@@ -108,12 +108,19 @@ func move(_ w: AXUIElement, to dst: NSScreen) {
     setPos(w, origin)   // some apps nudge themselves after a resize
 }
 
+/// macOS activates loginwindow when locking. Moving its window leaves a
+/// laptop-sized lock screen over the external display's wallpaper.
+func canMoveWindows(of app: NSRunningApplication) -> Bool {
+    !app.isTerminated && app.processIdentifier != getpid() && app.bundleIdentifier != "com.apple.loginwindow"
+}
+
 /// Moves an app's windows to `dst`. With `onlyFromBuiltin`, only windows that
 /// are on the MacBook screen are touched.
 @discardableResult
-func bring(pid: pid_t, to dst: NSScreen, onlyFromBuiltin: Bool) -> Int {
+func bring(_ app: NSRunningApplication, to dst: NSScreen, onlyFromBuiltin: Bool) -> Int {
+    guard canMoveWindows(of: app) else { return 0 }
     var n = 0
-    for w in windows(of: pid) {
+    for w in windows(of: app.processIdentifier) {
         guard let f = frame(of: w), let cur = screen(containing: f), cur != dst else { continue }
         if onlyFromBuiltin && !isBuiltin(cur) { continue }
         move(w, to: dst); n += 1
@@ -137,7 +144,7 @@ func appsOnBuiltin() -> [NSRunningApplication] {
         pids.append(pid)
     }
     return pids.compactMap { NSRunningApplication(processIdentifier: $0) }
-        .filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }
+        .filter { $0.activationPolicy == .regular && canMoveWindows(of: $0) }
 }
 
 // MARK: - Lid Closed Mode helpers
@@ -441,13 +448,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func appEvent(_ n: Notification) {
         guard autoMove, AXIsProcessTrusted(),
               let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-              app.processIdentifier != getpid() else { return }
-        let pid = app.processIdentifier
+              canMoveWindows(of: app) else { return }
         let delays: [Double] = n.name == NSWorkspace.didLaunchApplicationNotification ? [0.3, 1.0, 2.5, 5.0] : [0.05, 0.5]
         for d in delays {
             DispatchQueue.main.asyncAfter(deadline: .now() + d) {
                 guard self.autoMove, builtinScreen != nil, let dst = externalScreen else { return }
-                bring(pid: pid, to: dst, onlyFromBuiltin: true)
+                bring(app, to: dst, onlyFromBuiltin: true)
             }
         }
     }
@@ -457,7 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func bringCurrentApp() {
         guard AXIsProcessTrusted() else { openPermissionSettings(); return }
         guard let app = NSWorkspace.shared.frontmostApplication, let dst = targetScreen ?? NSScreen.main else { return }
-        bring(pid: app.processIdentifier, to: dst, onlyFromBuiltin: false)
+        bring(app, to: dst, onlyFromBuiltin: false)
     }
 
     // MARK: menu (rebuilt every time it opens, so it's always up to date)
@@ -566,12 +572,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func bringApp(_ sender: NSMenuItem) {
         guard let a = sender.representedObject as? NSRunningApplication, let dst = targetScreen else { return }
-        bring(pid: a.processIdentifier, to: dst, onlyFromBuiltin: true)
+        bring(a, to: dst, onlyFromBuiltin: true)
         a.activate()
     }
     @objc func bringAll() {
         guard let dst = targetScreen else { return }
-        for a in appsOnBuiltin() { bring(pid: a.processIdentifier, to: dst, onlyFromBuiltin: true) }
+        for a in appsOnBuiltin() { bring(a, to: dst, onlyFromBuiltin: true) }
     }
     @objc func toggleAuto() { autoMove.toggle() }
     @objc func toggleLogin() {
